@@ -632,7 +632,7 @@ end
 
 function _forward!(
     ::typeof(Base.broadcasted),
-    op::Union{typeof(+),typeof(-),typeof(*),typeof(/)},
+    op::Union{typeof(+),typeof(-),typeof(*),typeof(/),typeof(min)},
     f,
     k,
     children::AbstractVector,
@@ -704,7 +704,7 @@ end
 
 function _reverse!(
     ::typeof(Base.broadcasted),
-    op::Union{typeof(*),typeof(/)},
+    op::Union{typeof(*),typeof(/),typeof(min)},
     f,
     k,
     children::AbstractVector,
@@ -735,6 +735,30 @@ end
 function _reverse_broadcasted!(::typeof(*), dout, dlhs, drhs, lhs, rhs)
     _reduce_adjoint!(dlhs, *, dout, rhs)
     _reduce_adjoint!(drhs, *, lhs, dout)
+    return
+end
+
+# Follow the first minimum at a tie. isequal also distinguishes signed zeros
+# and selects the operand that propagated a NaN.
+function _min_tangent(a, b, da, db)
+    return ifelse(isequal(min(a, b), a), da, db)
+end
+
+function _reverse_broadcasted!(::typeof(min), dout, dlhs, drhs, lhs, rhs)
+    _reduce_adjoint!(
+        dlhs,
+        (a, b, d) -> _min_tangent(a, b, d, zero(d)),
+        lhs,
+        rhs,
+        dout,
+    )
+    _reduce_adjoint!(
+        drhs,
+        (a, b, d) -> _min_tangent(a, b, zero(d), d),
+        lhs,
+        rhs,
+        dout,
+    )
     return
 end
 
