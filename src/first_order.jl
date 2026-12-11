@@ -365,34 +365,30 @@ function _forward!(
     children::AbstractVector,
     storage = f.forward_storage,
 )
-    T = eltype(storage)
-    ix1, ix2 = children
-    nb_cols1 = f.sizes.ndims[ix1] <= 1 ? 1 : _size(f.sizes, ix1, 2)
-    col_size = f.sizes.ndims[ix1] == 0 ? 1 : _size(f.sizes, k, 1)
-    for j in _eachindex(f.sizes, ix1)
-        @j f.partials_storage[ix1] = one(T)
-        val = @j storage[ix1]
-        @j storage[k] = val
-    end
-    for j in _eachindex(f.sizes, ix2)
-        @j f.partials_storage[ix2] = one(T)
-        val = @j storage[ix2]
-        _setindex!(storage, val, f, k, j + nb_cols1 * col_size)
+    dest = _scalar_pos(f.sizes, k)
+    for child in children
+        n = _length(f.sizes, child)
+        if _is_object(f, child)
+            for j in 1:n
+                storage[dest+j-1] = @j storage[child]
+            end
+        else
+            copyto!(storage, dest, storage, _scalar_pos(f.sizes, child), n)
+        end
+        dest += n
     end
     return
 end
 
 function _reverse!(::typeof(hcat), f, k, children::AbstractVector)
-    ix1, ix2 = children
-    nb_cols1 = f.sizes.ndims[ix1] <= 1 ? 1 : _size(f.sizes, ix1, 2)
-    col_size = f.sizes.ndims[ix1] == 0 ? 1 : _size(f.sizes, k, 1)
-    for j in _eachindex(f.sizes, ix1)
-        val = @j f.reverse_storage[k]
-        @j f.reverse_storage[ix1] = val
-    end
-    for j in _eachindex(f.sizes, ix2)
-        pos = j + nb_cols1 * col_size
-        @j f.reverse_storage[ix2] = _getindex(f.reverse_storage, f, k, pos)
+    storage = f.reverse_storage
+    src = _scalar_pos(f.sizes, k)
+    for child in children
+        n = _length(f.sizes, child)
+        if !_is_object(f, child)
+            copyto!(storage, _scalar_pos(f.sizes, child), storage, src, n)
+        end
+        src += n
     end
     return
 end
