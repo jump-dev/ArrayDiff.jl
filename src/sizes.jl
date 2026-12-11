@@ -284,6 +284,7 @@ end
 
 # Pure scalar reductions
 infer_sizes(::typeof(sum), shapes...) = ()
+infer_sizes(::typeof(maximum), shape) = ()
 infer_sizes(::typeof(LinearAlgebra.norm), shapes...) = ()
 infer_sizes(::typeof(LinearAlgebra.dot), shapes...) = ()
 
@@ -404,20 +405,18 @@ function _default_op_function(sym::Symbol)
     return getfield(Base, sym)
 end
 
-# `:sum_dims` is the one tape op whose shape depends on data outside the
-# child-shape tuple (the constant dims vector), so it can't fit the generic
-# `infer_sizes(op, shapes...)` signature. Handled inline by `_infer_sizes`.
-function _sum_dims_shape(
+# Reductions with explicit dims also need the value of the dims child.
+function _reduction_dims_shape(
     sizes,
     nodes,
     children_arr,
     children_indices,
     constants,
 )
-    @assert length(children_indices) == 2 "`sum_dims` expects (array, dims_vector)"
+    @assert length(children_indices) == 2
     arr_id = children_arr[first(children_indices)]
     dims_id = children_arr[first(children_indices)+1]
-    @assert nodes[dims_id].type == NODE_VALUE_BLOCK "`sum_dims` requires constant dims (NODE_VALUE_BLOCK)"
+    @assert nodes[dims_id].type == NODE_VALUE_BLOCK "reduction dims must be constant"
     dims_vec = constants[nodes[dims_id].index]
     in_ndims = sizes.ndims[arr_id]
     return map(1:in_ndims) do d
@@ -500,8 +499,8 @@ function _infer_sizes(
         if op === nothing
             continue
         end
-        if op === _sum_dims_op
-            out_sz = _sum_dims_shape(
+        if op === _sum_dims_op || (op === maximum && N == 2)
+            out_sz = _reduction_dims_shape(
                 sizes,
                 nodes,
                 children_arr,

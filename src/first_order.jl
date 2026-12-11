@@ -577,6 +577,49 @@ function _reverse!(::typeof(_sum_dims_op), f, k, children::AbstractVector)
     return
 end
 
+# Visit the first maximizer of each slice, including ties, in array order.
+function _foreach_argmax(visit::F, reduced, x::AbstractArray{T,N}) where {F,T,N}
+    for i in CartesianIndices(reduced)
+        ranges = ntuple(Val(N)) do d
+            return size(reduced, d) == 1 ? axes(x, d) : (i[d]:i[d])
+        end
+        j = argmax(k -> x[k], CartesianIndices(ranges))
+        visit(i, j)
+    end
+    return
+end
+
+function _maximum!(y, x, dy = nothing, dx = nothing)
+    _foreach_argmax(y, x) do i, j
+        y[i] = x[j]
+        if dx !== nothing
+            dy[i] = dx[j]
+        end
+    end
+    return
+end
+
+function _forward!(::typeof(maximum), f, k, children::AbstractVector)
+    _maximum!(f.primals[k], f.primals[first(children)])
+    return
+end
+
+function _reverse!(::typeof(maximum), f, k, children::AbstractVector)
+    child = first(children)
+    if !_is_object(f, child)
+        _reverse_maximum!(f.adjoints[child], f.adjoints[k], f.primals[child])
+    end
+    return
+end
+
+function _reverse_maximum!(dx, dy, x)
+    fill!(dx, zero(eltype(dx)))
+    _foreach_argmax(dy, x) do i, j
+        return dx[j] = dy[i]
+    end
+    return
+end
+
 # Reverse for `:sum_dims`. `y = sum(x; dims=d)` collapses one axis, so
 # ∂y[i…]/∂x[j…] is 1 iff `j` matches `i` on every non-reduced axis (any
 # `j` along the reduced axis maps to the same `y` slot). Broadcasting the

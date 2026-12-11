@@ -559,13 +559,8 @@ function test_size_vec_vect()
     return
 end
 
-# `:sum_dims` is emitted by `Base.sum(::AbstractJuMPArray; dims=…)` and is the
-# reduction building block both `LayerNorm` and `softmax` rely on, but no
-# existing test reaches it (`grep "sum.*dims" test/` only matches plain Julia
-# arrays). These tests exercise the forward path, the `_sum_dims_shape`
-# branch in `_infer_sizes`, and the reverse-mode contribution. The analytic
-# gradient of `f = ‖sum(W; dims=d)‖` is `s[i_d] / ‖s‖` broadcast over the
-# reduced axis.
+# The gradient of ‖sum(W; dims=d)‖ broadcasts the normalized slice sums
+# back over the reduced axis.
 function test_sum_dims_along_rows()
     rows, cols = 2, 3
     model = Model()
@@ -666,6 +661,57 @@ function test_transpose_vector()
     _, val, g = _eval(model, LinearAlgebra.norm(expr), xv)
     @test val ≈ LinearAlgebra.norm(xv)
     @test g ≈ xv ./ LinearAlgebra.norm(xv)
+    return
+end
+
+function test_maximum_reduction()
+    model = Model()
+    @variable(model, X[1:2, 1:3], container = ArrayDiff.ArrayOfVariables)
+    A = [4.0 1.0 4.0; 0.0 3.0 2.0]
+    x = vec(A)
+    v = collect(1.0:6.0)
+    for dims in (1, 2, (1, 2), ())
+        y, indices = findmax(A; dims = dims)
+        expr = maximum(X; dims = dims)
+        @test size(expr) == size(y)
+        ad = ArrayDiff.Model()
+        ArrayDiff.set_residual!(ad, moi_function(expr))
+        ev = ArrayDiff.Evaluator(
+            ad,
+            ArrayDiff.Mode(),
+            index.(all_variables(model)),
+        )
+        MOI.initialize(ev, [:JacVec])
+        w = collect(1.0:length(y))
+        dx = zero(A)
+        dx[indices] .= reshape(w, size(y))
+        @test ArrayDiff.eval_residual!(ev, zero(w), x) == vec(y)
+        @test ArrayDiff.eval_residual_jprod!(ev, zero(w), x, v) ==
+              vec(reshape(v, size(A))[indices])
+        @test ArrayDiff.eval_residual_jtprod!(ev, zero(x), x, w) == vec(dx)
+    end
+    _, val, g, _ = _eval(model, maximum(X), x; x_grad = x)
+    @test val == maximum(A)
+    @test g == [1, 0, 0, 0, 0, 0]
+    @test_throws ArgumentError maximum(X; dims = 0)
+    return
+end
+
+function test_maximum_constant_residual()
+    A = [-1.0 2.0; 4.0 3.0]
+    ad = ArrayDiff.Model()
+    expr = ArrayDiff.ArrayNonlinearFunction{2}(
+        :maximum,
+        Any[A, [2]],
+        (2, 1),
+        false,
+    )
+    ArrayDiff.set_residual!(ad, expr)
+    ev = ArrayDiff.Evaluator(ad, ArrayDiff.Mode(), [MOI.VariableIndex(1)])
+    MOI.initialize(ev, [:JacVec])
+    @test ArrayDiff.eval_residual!(ev, zeros(2), [1.0]) == [2.0, 4.0]
+    @test iszero(ArrayDiff.eval_residual_jprod!(ev, ones(2), [1.0], [1.0]))
+    @test iszero(ArrayDiff.eval_residual_jtprod!(ev, ones(1), [1.0], ones(2)))
     return
 end
 
