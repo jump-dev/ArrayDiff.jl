@@ -1151,15 +1151,10 @@ function test_chainrules_crossentropy_of_relu()
     )
     Y = W * X
     Z = my_relu.(Y)
-    # JuMP's `GenericNonlinearExpr` rejects raw array arguments, so we build
-    # the `ScalarNonlinearFunction` directly. This is the wire format the
-    # parser expects anyway — there is no `crossentropy` JuMP-scalar layer
-    # for the user to traverse.
-    loss_moi = MOI.ScalarNonlinearFunction(
-        :my_crossentropy,
-        Any[JuMP.moi_function(Z), target],
-    )
-    MOI.Nonlinear.set_objective(ad, loss_moi)
+    loss = JuMP.NonlinearExpr(:my_crossentropy, Z, target)
+    f = JuMP.moi_function(model, loss)
+    @test f.args[2] === target
+    MOI.Nonlinear.set_objective(ad, f)
     evaluator = MOI.Nonlinear.Evaluator(
         ad,
         mode,
@@ -1396,9 +1391,8 @@ function _run_infer_sizes_op(f, head::Symbol)
         ArrayDiff.UserDefinedArrayOperator(:my_relu; arity = 1),
         my_relu,
     )
-    loss_moi =
-        MOI.ScalarNonlinearFunction(head, Any[JuMP.moi_function(Z), target])
-    MOI.Nonlinear.set_objective(ad, loss_moi)
+    loss = JuMP.NonlinearExpr(head, Z, target)
+    MOI.Nonlinear.set_objective(ad, JuMP.moi_function(model, loss))
     evaluator = MOI.Nonlinear.Evaluator(
         ad,
         mode,

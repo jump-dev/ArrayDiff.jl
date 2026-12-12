@@ -18,21 +18,11 @@ function JuMP.moi_function(
     return JuMP.moi_function(x)
 end
 
-# /!\ Type piracy, remove when https://github.com/jump-dev/JuMP.jl/pull/4292
-#     is merged and released
-JuMP.moi_function(x::AbstractArray{<:Real}) = x
-
 function JuMP.check_belongs_to_model(
     x::GenericArrayExpr,
     model::JuMP.AbstractModel,
 )
-    for arg in x.args
-        # /!\ remove when https://github.com/jump-dev/JuMP.jl/pull/4292 is merged and released
-        if !(arg isa AbstractArray{<:Real})
-            JuMP.check_belongs_to_model(arg, model)
-        end
-    end
-    return
+    return JuMP.check_belongs_to_model(x.args, model)
 end
 
 # ── Vector constraints over array expressions ────────────────────────────────
