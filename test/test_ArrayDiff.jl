@@ -798,6 +798,28 @@ function test_objective_broadcasted_pow_cubed()
     return
 end
 
+function test_model_is_empty()
+    model = ArrayDiff.Model()
+    x = MOI.VariableIndex(1)
+    @test MOI.is_empty(model)
+    for populate! in (
+        m -> ArrayDiff.set_objective(m, x),
+        m -> ArrayDiff.set_residual!(m, [1.0, 2.0]),
+        m -> ArrayDiff.add_expression(m, x),
+        m -> ArrayDiff.add_constraint(m, x, MOI.LessThan(1.0)),
+        m -> ArrayDiff.add_parameter(m, 1.0),
+        m -> ArrayDiff.register_operator(m, :my_sin, 1, sin),
+        m -> ArrayDiff.register_operator(m, :my_product, 2, *),
+        m -> MOI.set(m, MOI.ObjectiveSense(), MOI.MAX_SENSE),
+    )
+        populate!(model)
+        @test !MOI.is_empty(model)
+        MOI.empty!(model)
+        @test MOI.is_empty(model)
+    end
+    return
+end
+
 function test_model_typed_default_is_float64()
     model = ArrayDiff.Model()
     @test model isa ArrayDiff.Model{Float64}
