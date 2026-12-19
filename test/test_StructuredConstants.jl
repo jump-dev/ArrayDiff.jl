@@ -137,8 +137,10 @@ function test_custom_selection_matrix_gradient()
     c = [1.0, 2.0, 3.0, 4.0, 5.0]
     model = JuMP.Model()
     @variable(model, x[1:n], container = ArrayDiff.ArrayOfVariables)
-    @test JuMP.moi_function(model, A*x).args[1] === A
-    obj_custom = sum(c .* (A * x) .^ 2)
+    product = A * x
+    @test JuMP.moi_function(model, product).args[1] === A
+    @test_throws JuMP.VariableNotOwned JuMP.moi_function(Model(), product)
+    obj_custom = sum(c .* product .^ 2)
     obj_dense = sum(c .* (A_dense * x) .^ 2)
     val_c, g_c = _gradient(model, obj_custom, x_val)
     val_d, g_d = _gradient(model, obj_dense, x_val)
