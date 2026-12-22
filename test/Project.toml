@@ -35,6 +35,7 @@ ArrayDiff = {path = ".."}
 
 [compat]
 NLPModels = "0.21.12"
+NLPModelsJuMP = "0.16"
 # Registered Percival (<= 0.7.6) requires NLPModelsModifiers 0.7.
 NLPModelsModifiers = "0.7"
 ParallelTestRunner = "2.1"

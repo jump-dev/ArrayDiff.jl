@@ -51,12 +51,12 @@ function _test_neural_nlpmodels_jump(solver)
 end
 
 function test_neural_lbfgs()
-    return _test_neural_nlpmodels_jump(JSOSolvers.LBFGSSolver)
+    return _test_neural_nlpmodels_jump(JSOSolvers.lbfgs)
 end
 
 function test_arraydiff_backend()
     model = Model(NLPModelsJuMP.Optimizer)
-    set_attribute(model, "solver", JSOSolvers.LBFGSSolver)
+    set_attribute(model, "solver", JSOSolvers.lbfgs)
     # The first solve compiles ArrayDiff, which can exceed the default
     # `max_time` of 30 seconds.
     set_attribute(model, "max_time", 600.0)
@@ -80,14 +80,7 @@ end
 #   min ‖x − t‖²  s.t.  A x = b   ⇒   x* = t − A' (A A')⁻¹ (A t − b)
 function test_vector_constraint_solve()
     model = Model(NLPModelsJuMP.Optimizer)
-    set_attribute(
-        model,
-        "solver",
-        nlp -> Percival.PercivalSolver(
-            nlp;
-            subproblem_modifier = NLPModelsModifiers.LBFGSModel,
-        ),
-    )
+    set_attribute(model, "solver", Percival.percival)
     set_attribute(model, "subproblem_modifier", NLPModelsModifiers.LBFGSModel)
     set_attribute(
         model,

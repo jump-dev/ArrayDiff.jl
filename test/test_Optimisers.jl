@@ -26,7 +26,7 @@ function test_neural_optimisers()
     X = [1.0 0.5; 0.3 0.8]
     target = [0.5 0.2; 0.1 0.7]
     model = Model(NLPModelsJuMP.Optimizer)
-    set_attribute(model, "solver", OptimisersSolver)
+    set_attribute(model, "solver", optimisers)
     set_attribute(
         model,
         MOI.AutomaticDifferentiationBackend(),
