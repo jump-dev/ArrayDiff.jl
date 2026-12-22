@@ -3,6 +3,7 @@ module TestIpoptBackend
 using Test
 import ArrayDiff
 import Ipopt
+import JuMP
 import MathOptInterface as MOI
 
 function _square_minus(x, value)
@@ -93,6 +94,27 @@ function test_ipopt_with_arraydiff_mode()
     @test MOI.get(model, MOI.VariablePrimal(), y) ≈ 2.0 atol = 1e-4
     @test MOI.get(model, MOI.ObjectiveValue()) ≈ 0.0 atol = 1e-8
     return
+end
+
+@testset "Native Jacobian for a nonlinear vector equality" begin
+    model = JuMP.Model(Ipopt.Optimizer)
+    JuMP.set_silent(model)
+    JuMP.set_attribute(
+        model,
+        MOI.AutomaticDifferentiationBackend(),
+        ArrayDiff.Mode(),
+    )
+    JuMP.@variable(
+        model,
+        x[1:2] >= 0,
+        start = 1.5,
+        container = ArrayDiff.ArrayOfVariables
+    )
+    JuMP.@constraint(model, x .^ 2 .- [1.0, 4.0] in MOI.Zeros(2))
+    JuMP.@objective(model, Min, sum(x))
+    JuMP.optimize!(model)
+    @test JuMP.is_solved_and_feasible(model)
+    @test JuMP.value.(x) ≈ [1.0, 2.0] atol = 1e-6
 end
 
 @testset "Copy nonlinear model" begin

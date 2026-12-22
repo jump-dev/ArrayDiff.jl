@@ -30,6 +30,10 @@ another precision or keep the tape on a GPU.
 The optional `coloring_algorithm` defaults to SMC's greedy coloring with
 substitution decompression.
 
+For a vector constraint, `:Jac` reports the variables used by the constraint
+in every output row. It computes the entries with one reverse sweep per row.
+`:JacVec` computes products directly on the array tape.
+
 Select this mode explicitly with the `MOI.AutomaticDifferentiationBackend()`
 attribute. With JuMP's `direct_model`, set the attribute before adding any
 model data.

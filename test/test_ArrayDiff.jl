@@ -857,8 +857,8 @@ function test_vector_constraints()
     @test bounds.upper == [4.0, 0.0, 0.0, Inf, 0.0, 0.0, Inf, Inf]
     @test length(ArrayDiff.Nonlinear.constraint_dual_starts(model)) == 8
     ev = ArrayDiff.Evaluator(model, ArrayDiff.Mode(), MOI.VariableIndex.(1:3))
-    @test MOI.features_available(ev) == [:Grad, :JacVec, :ExprGraph]
-    MOI.initialize(ev, [:JacVec])
+    @test MOI.features_available(ev) == [:Grad, :Jac, :JacVec, :ExprGraph]
+    MOI.initialize(ev, [:Jac, :JacVec])
     X, v = [3.0, -1.0, 2.0], [1.0, 4.0, -2.0]
     w = [1.0, 2.0, -3.0, 4.0, 5.0, -6.0, 7.0, -8.0]
     # Jacobian of the rows
@@ -883,10 +883,47 @@ function test_vector_constraints()
     # The cached reverse pass gives the same result with other multipliers.
     MOI.eval_constraint_jacobian_transpose_product(ev, Jtw, X, 2w)
     @test Jtw ≈ 2J' * w
-    @test_throws ErrorException MOI.jacobian_structure(ev)
-    @test_throws ErrorException MOI.eval_constraint_jacobian(ev, zeros(1), X)
+    coords = MOI.jacobian_structure(ev)
+    cols = [[3], [1, 2], [1, 2], [3], fill([1, 2, 3], 4)...]
+    @test coords == [(i, j) for i in eachindex(cols) for j in cols[i]]
+    vals = fill(NaN, length(coords))
+    MOI.eval_constraint_jacobian(ev, vals, X)
+    @test vals ≈ [J[i, j] for (i, j) in coords]
+    for i in reverse(eachindex(cols))
+        @test MOI.constraint_gradient_structure(ev, i) == cols[i]
+        grad = fill(NaN, length(cols[i]))
+        MOI.eval_constraint_gradient(ev, grad, X, i)
+        @test grad ≈ J[i, cols[i]]
+    end
+    MOI.eval_constraint_jacobian_transpose_product(ev, Jtw, X, w)
+    @test Jtw ≈ J' * w
     MOI.empty!(model)
     @test MOI.is_empty(model)
+    return
+end
+
+function test_matrix_constraint_jacobian()
+    model = ArrayDiff.Model()
+    variables = MOI.VariableIndex.(1:5)
+    X = GenOpt.ContiguousArrayOfVariables(1, (2, 2))
+    squared = ArrayDiff.ArrayNonlinearFunction{2}(:^, Any[X, 2.0], (2, 2), true)
+    ArrayDiff.add_constraint(model, Float64[], MOI.Zeros(0))
+    ArrayDiff.add_constraint(model, [3.0], MOI.Nonnegatives(1))
+    MOI.add_constraint(model, squared, MOI.Nonnegatives(4))
+    ArrayDiff.add_constraint(model, Float64[], MOI.Zeros(0))
+    ev = ArrayDiff.Evaluator(model, ArrayDiff.Mode(), variables)
+    MOI.initialize(ev, [:Jac])
+    coords = MOI.jacobian_structure(ev)
+    @test coords == [(i, j) for i in 2:5 for j in 2:5]
+    @test isempty(MOI.constraint_gradient_structure(ev, 1))
+    MOI.eval_constraint_gradient(ev, Float64[], zeros(5), 1)
+    @test_throws BoundsError MOI.constraint_gradient_structure(ev, 0)
+    @test_throws BoundsError MOI.constraint_gradient_structure(ev, 6)
+    vals = fill(NaN, length(coords))
+    for x in (zeros(5), [20.0, -2.0, 0.5, 1.0, 3.0])
+        MOI.eval_constraint_jacobian(ev, vals, x)
+        @test reshape(vals, 4, 4) == LinearAlgebra.Diagonal(2 .* x[2:5])
+    end
     return
 end
 

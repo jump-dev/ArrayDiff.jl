@@ -73,9 +73,8 @@ end
 
 # Constrained solve through the full pipeline: `@constraint(model, expr in
 # MOI.Zeros(m))` over a vectorized array expression is stored as one vector
-# constraint by the ArrayDiff model → NLPModelsJuMP exposes its rows with
-# Jacobian products only → Percival (augmented Lagrangian; LBFGS subproblems
-# since ArrayDiff is first-order).
+# constraint by ArrayDiff. NLPModelsJuMP exposes its rows to Percival,
+# which uses L-BFGS for the augmented Lagrangian subproblems.
 #
 # Projection problem with an analytic solution:
 #   min ‖x − t‖²  s.t.  A x = b   ⇒   x* = t − A' (A A')⁻¹ (A t − b)

@@ -351,9 +351,7 @@ mutable struct NLPEvaluator{
     objective::Union{Nothing,_FunctionStorage{T,S,R}}
     residual::Union{Nothing,_FunctionStorage{T,S,R}}
     constraints::Vector{_FunctionStorage{T,S,R}}
-    # The rows of constraint `i` are `constraint_offsets[i] .+ (1:dim)` where
-    # `dim` is 1 for scalar constraints and the length of the array for vector
-    # constraints.
+    # Constraint i occupies rows (offsets[i] + 1):offsets[i + 1].
     constraint_offsets::Vector{Int}
     is_vector_constraint::BitVector
     subexpressions::Vector{_SubexpressionStorage{T,S}}
