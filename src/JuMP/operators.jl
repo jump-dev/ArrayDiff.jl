@@ -131,6 +131,25 @@ end
 
 Base.adjoint(x::Union{AbstractJuMPVector,AbstractJuMPMatrix}) = transpose(x)
 
+const _VecOrMatExpr{V} = Union{GenericArrayExpr{V,1},GenericArrayExpr{V,2}}
+
+function Base.hcat(x::_VecOrMatExpr{V}, xs::_VecOrMatExpr{V}...) where {V}
+    args = (x, xs...)
+    sz = infer_sizes(hcat, map(size, args)...)
+    return GenericMatrixExpr{V}(:hcat, Any[args...], sz, false)
+end
+
+function Base.reduce(::typeof(hcat), xs::AbstractVector{<:_VecOrMatExpr})
+    if isempty(xs)
+        throw(
+            ArgumentError(
+                "cannot reduce an empty collection of array expressions",
+            ),
+        )
+    end
+    return hcat(xs...)
+end
+
 function Base.sum(x::AbstractJuMPArray; dims = Colon())
     return _reduction_expr(:sum, :sum_dims, x, dims)
 end

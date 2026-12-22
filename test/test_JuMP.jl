@@ -755,6 +755,84 @@ function test_causal_softmax()
     return
 end
 
+function test_hcat_expressions()
+    model = Model()
+    @variable(model, X[1:2, 1:2], container = ArrayDiff.ArrayOfVariables)
+    @variable(model, v[1:2], container = ArrayDiff.ArrayOfVariables)
+    a, b = sin.(X), cos.(v)
+    col = reduce(hcat, [b])
+    @test size(col) == (2, 1)
+    @test_throws ArgumentError reduce(hcat, typeof(a)[])
+    @test_throws DimensionMismatch hcat(a, transpose(b))
+    expr = reduce(hcat, [a, col, a])
+    @test length(expr.args) == 3
+    @test size(expr) == (2, 5)
+    ad = ArrayDiff.Model()
+    ArrayDiff.set_residual!(ad, moi_function(expr))
+    ev = ArrayDiff.Evaluator(ad, ArrayDiff.Mode(), index.(all_variables(model)))
+    MOI.initialize(ev, [:JacVec])
+    function reference(z)
+        A = sin.(reshape(z[1:4], 2, 2))
+        return vec(hcat(A, cos.(z[5:6]), A))
+    end
+    x = sin.(1:6)
+    d, w = cos.(1:6), collect(1.0:10.0)
+    J = ForwardDiff.jacobian(reference, x)
+    @test ArrayDiff.eval_residual!(ev, zero(w), x) ≈ reference(x)
+    @test ArrayDiff.eval_residual_jprod!(ev, zero(w), x, d) ≈ J * d
+    @test ArrayDiff.eval_residual_jtprod!(ev, zero(x), x, w) ≈ J' * w
+    return
+end
+
+function test_hcat_large_blocks()
+    model = Model()
+    @variable(model, X[1:30, 1:20], container = ArrayDiff.ArrayOfVariables)
+    x = sin.(1:600)
+    a = sin.(X)
+    _, value, gradient, _ = _eval(model, sum(hcat(a, a)), x; x_grad = x)
+    @test value ≈ 2 * sum(sin, x)
+    @test gradient ≈ 2 .* cos.(x)
+    return
+end
+
+function test_transformer_logits()
+    rng = MersenneTwister(2472)
+    wte, wpe = randn(rng, 5, 4), randn(rng, 3, 4)
+    ln = LayerNorm(4)
+    mlp = MLP(randn(rng, 4, 5), randn(rng, 5, 4))
+    function logits(weights)
+        heads = [CausalSelfAttention(weights[i:(i+2)]...) for i in (1, 4)]
+        block = Block(ln, MultiHead(heads, last(weights)), ln, mlp)
+        transformer = Transformer(wte, wpe, [block], ln, 5, 4)
+        return transformer([1, 3, 1])
+    end
+    # Independent query, key, and value weights in both heads, plus the
+    # output projection. All seven matrices are differentiated together.
+    shapes = [fill((4, 2), 6); [(4, 4)]]
+    model = Model()
+    params = map(shapes) do (m, n)
+        return @variable(model, [1:m, 1:n], container = ArrayDiff.ArrayOfVariables)
+    end
+    ad = ArrayDiff.Model()
+    ArrayDiff.set_residual!(ad, moi_function(logits(params)))
+    ev = ArrayDiff.Evaluator(ad, ArrayDiff.Mode(), index.(all_variables(model)))
+    MOI.initialize(ev, [:JacVec])
+    stops = cumsum(prod.(shapes))
+    function reference(z)
+        weights = map(shapes, stops) do shape, stop
+            return reshape(z[(stop-prod(shape)+1):stop], shape)
+        end
+        return vec(logits(weights))
+    end
+    x = randn(rng, last(stops))
+    d, w = randn(rng, length(x)), randn(rng, 15)
+    J = ForwardDiff.jacobian(reference, x)
+    @test ArrayDiff.eval_residual!(ev, zero(w), x) ≈ reference(x)
+    @test ArrayDiff.eval_residual_jprod!(ev, zero(w), x, d) ≈ J * d
+    @test ArrayDiff.eval_residual_jtprod!(ev, zero(x), x, w) ≈ J' * w
+    return
+end
+
 function test_transformer_attention_score_products()
     model = Model()
     @variable(model, X[1:3, 1:2], container = ArrayDiff.ArrayOfVariables)

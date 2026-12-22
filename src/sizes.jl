@@ -305,12 +305,20 @@ end
 
 # hcat: rows from first arg, total cols summed across children
 function infer_sizes(::typeof(hcat), shapes...)
-    total_cols = sum(s -> length(s) <= 1 ? 1 : s[2], shapes)
-    if isempty(shapes[1])
-        return (1, total_cols)
+    rows = get(first(shapes), 1, 1)
+    cols = 0
+    for shape in shapes
+        @assert length(shape) <= 2 "hcat with ndims > 2 is not supported yet"
+        if get(shape, 1, 1) != rows
+            throw(
+                DimensionMismatch(
+                    "hcat inputs must have the same number of rows",
+                ),
+            )
+        end
+        cols += get(shape, 2, 1)
     end
-    @assert length(shapes[1]) <= 2 "hcat with ndims > 2 is not supported yet"
-    return (shapes[1][1], total_cols)
+    return (rows, cols)
 end
 
 # vcat: cols from first arg, total rows summed across children
