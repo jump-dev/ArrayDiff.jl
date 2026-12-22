@@ -88,6 +88,7 @@ function test_vector_constraint_solve()
             subproblem_modifier = NLPModelsModifiers.LBFGSModel,
         ),
     )
+    set_attribute(model, "subproblem_modifier", NLPModelsModifiers.LBFGSModel)
     set_attribute(
         model,
         MOI.AutomaticDifferentiationBackend(),
