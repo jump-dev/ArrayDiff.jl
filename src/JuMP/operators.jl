@@ -132,13 +132,21 @@ end
 Base.adjoint(x::Union{AbstractJuMPVector,AbstractJuMPMatrix}) = transpose(x)
 
 function Base.sum(x::AbstractJuMPArray; dims = Colon())
+    return _reduction_expr(:sum, :sum_dims, x, dims)
+end
+
+function Base.maximum(x::AbstractJuMPArray; dims = Colon())
+    return _reduction_expr(:maximum, :maximum, x, dims)
+end
+
+function _reduction_expr(op, dims_op, x, dims)
     V = JuMP.variable_ref_type(x)
     if dims === Colon()
-        return JuMP.GenericNonlinearExpr{V}(:sum, Any[x])
+        return JuMP.GenericNonlinearExpr{V}(op, Any[x])
     end
-    sz = ntuple(i -> i in dims ? 1 : size(x, i), ndims(x))
+    sz = length.(Base.reduced_indices(x, dims))
     dims_vec = JuMP.value_type(V)[d for d in dims]
-    return GenericArrayExpr{V,ndims(x)}(:sum_dims, Any[x, dims_vec], sz, false)
+    return GenericArrayExpr{V,ndims(x)}(dims_op, Any[x, dims_vec], sz, false)
 end
 
 import LinearAlgebra

@@ -76,6 +76,12 @@ function _pushforward!(
     return
 end
 
+function _forward_jvp!(::typeof(maximum), f, k, children)
+    child = first(children)
+    _maximum!(f.primals[k], f.primals[child], f.adjoints[k], f.adjoints[child])
+    return
+end
+
 function _pushforward!(::typeof(*), f, k, children)
     if f.sizes.ndims[k] == 0
         return _pushforward_diagonal!(f, k, children)

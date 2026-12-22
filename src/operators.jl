@@ -20,6 +20,7 @@ const DEFAULT_MULTIVARIATE_OPERATORS = [
     :row,
     :sum_dims,
     :transpose,
+    :maximum,
 ]
 
 const DEFAULT_COMPARISON_OPERATORS = [:<=, :(==), :>=, :<, :>]
