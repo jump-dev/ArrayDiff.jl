@@ -138,7 +138,7 @@ end
 
 function _pushforward!(
     ::typeof(Base.broadcasted),
-    op::Union{typeof(*),typeof(/)},
+    op::Union{typeof(*),typeof(/),typeof(min)},
     f,
     k,
     children,
@@ -159,6 +159,8 @@ function _broadcast_pushforward!(op::F, out, ta, tb, a, b) where {F}
     db = something(tb, zero(eltype(out)))
     if op === (*)
         @. out = _directional_term(b, da) + _directional_term(a, db)
+    elseif op === min
+        @. out = _min_tangent(a, b, da, db)
     else
         @. out =
             _directional_term(inv(b), da) + _directional_term(-(a / b) / b, db)

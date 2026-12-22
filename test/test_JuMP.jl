@@ -715,6 +715,46 @@ function test_maximum_constant_residual()
     return
 end
 
+function test_broadcast_min()
+    model = Model()
+    @variable(model, a[1:2, 1:1], container = ArrayDiff.ArrayOfVariables)
+    @variable(model, b[1:1, 1:3], container = ArrayDiff.ArrayOfVariables)
+    ad = ArrayDiff.Model()
+    ArrayDiff.set_residual!(ad, moi_function(min.(a, b)))
+    ev = ArrayDiff.Evaluator(ad, ArrayDiff.Mode(), index.(all_variables(model)))
+    MOI.initialize(ev, [:JacVec])
+    x = [2.0, -0.0, 3.0, 0.0, 2.0]
+    v = collect(1.0:5.0)
+    w = collect(1.0:6.0)
+    @test isequal(
+        ArrayDiff.eval_residual!(ev, zero(w), x),
+        [2.0, -0.0, 0.0, -0.0, 2.0, -0.0],
+    )
+    @test ArrayDiff.eval_residual_jprod!(ev, zero(w), x, v) ==
+          [1, 2, 4, 2, 1, 2]
+    @test ArrayDiff.eval_residual_jtprod!(ev, zero(x), x, w) == [6, 12, 0, 3, 0]
+    return
+end
+
+function test_causal_softmax()
+    model = Model()
+    @variable(model, X[1:3, 1:3], container = ArrayDiff.ArrayOfVariables)
+    mask = [i < j ? -Inf : Inf for i in 1:3, j in 1:3]
+    probabilities = x -> softmax(min.(x, mask); dims = 2)
+    ad = ArrayDiff.Model()
+    ArrayDiff.set_residual!(ad, moi_function(probabilities(X)))
+    ev = ArrayDiff.Evaluator(ad, ArrayDiff.Mode(), index.(all_variables(model)))
+    MOI.initialize(ev, [:JacVec])
+    p = x -> vec(probabilities(reshape(x, 3, 3)))
+    x = sin.(1:9)
+    v, w = cos.(1:9), collect(1.0:9.0)
+    J = ForwardDiff.jacobian(p, x)
+    @test ArrayDiff.eval_residual!(ev, zero(w), x) ≈ p(x)
+    @test ArrayDiff.eval_residual_jprod!(ev, zero(w), x, v) ≈ J * v
+    @test ArrayDiff.eval_residual_jtprod!(ev, zero(x), x, w) ≈ J' * w
+    return
+end
+
 function test_transformer_attention_score_products()
     model = Model()
     @variable(model, X[1:3, 1:2], container = ArrayDiff.ArrayOfVariables)
