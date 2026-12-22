@@ -53,8 +53,11 @@ function _reverse_mode(d::NLPEvaluator, x)
     if d.objective !== nothing
         _reverse_eval(something(d.objective).expr)
     end
-    for con in d.constraints
-        _reverse_eval(con.expr)
+    for (i, con) in enumerate(d.constraints)
+        # Each vector constraint is seeded when its row or product is requested.
+        if !d.is_vector_constraint[i]
+            _reverse_eval(con.expr)
+        end
     end
     # If a JuMP model uses the legacy nonlinear interface, then JuMP constructs
     # a NLPEvaluator at the start of a call to `JuMP.optimize!` and it passes in
@@ -391,11 +394,11 @@ end
 Reverse-mode evaluation of an expression tree given in `f`.
 
  * This function assumes `f.partials_storage` is already updated.
- * The root is seeded with ones unless a seed vector is supplied.
+ * The root seed is ones, the supplied cotangent, or a unit vector for a row.
 """
 function _reverse_eval(
     f::_SubexpressionStorage{T},
-    seed::Union{Nothing,AbstractVector{T}} = nothing,
+    seed::Union{Nothing,Int,AbstractVector{T}} = nothing,
 ) where {T}
     @assert length(f.reverse_storage) >= _length(f.sizes)
     @assert length(f.partials_storage) >= _length(f.sizes)
@@ -404,12 +407,18 @@ function _reverse_eval(
     # tree.
     children_arr = SparseArrays.rowvals(f.adj)
     if _is_object(f, 1)
-        @assert seed === nothing || length(seed) == _length(f.sizes, 1)
+        if seed isa AbstractVector
+            @assert length(seed) == _length(f.sizes, 1)
+        end
         return
     end
     root_range = _storage_range(f.sizes, 1)
     if seed === nothing
         f.reverse_storage[root_range] .= one(T)
+    elseif seed isa Int
+        root = view(f.reverse_storage, root_range)
+        fill!(root, zero(T))
+        view(root, seed:seed) .= one(T)
     else
         @assert length(seed) == length(root_range)
         f.reverse_storage[root_range] .= seed

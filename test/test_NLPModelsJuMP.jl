@@ -72,20 +72,13 @@ function test_arraydiff_backend()
 end
 
 # Constrained solve through the full pipeline: `@constraint(model, expr in
-# MOI.Zeros(m))` over a vectorized array expression → NLPModelsJuMP collects it
-# into a constrained `ArrayDiffNLPModel` (one residual evaluator per vector
-# constraint) → Percival (augmented Lagrangian; LBFGS subproblems since
-# ArrayDiff is first-order).
+# MOI.Zeros(m))` over a vectorized array expression is stored as one vector
+# constraint by ArrayDiff. NLPModelsJuMP exposes its rows to Percival,
+# which uses L-BFGS for the augmented Lagrangian subproblems.
 #
 # Projection problem with an analytic solution:
 #   min ‖x − t‖²  s.t.  A x = b   ⇒   x* = t − A' (A A')⁻¹ (A t − b)
 function test_vector_constraint_solve()
-    if !isdefined(NLPModelsJuMP, :_try_array_nlp_model)
-        @info "Skipping the vector constraint solve. This NLPModelsJuMP " *
-              "version has no ArrayDiff vector constraint extension."
-        @test_skip test_vector_constraint_solve()
-        return
-    end
     model = Model(NLPModelsJuMP.Optimizer)
     set_attribute(
         model,

@@ -41,12 +41,7 @@ end
 function add_constraint(
     model::Model{T},
     func,
-    set::Union{
-        MOI.GreaterThan{T},
-        MOI.LessThan{T},
-        MOI.Interval{T},
-        MOI.EqualTo{T},
-    },
+    set::Union{_ScalarSet{T},_VectorSet},
 ) where {T}
     f = parse_expression(model, func)
     model.last_constraint_index += 1

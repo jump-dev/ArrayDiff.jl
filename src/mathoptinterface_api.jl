@@ -27,10 +27,11 @@ function MOI.features_available(d::NLPEvaluator)
     d.disable_2ndorder =
         any(_no_hessian, d.data.operators.registered_univariate_operators) ||
         any(_no_hessian, d.data.operators.registered_multivariate_operators)
-    if d.disable_2ndorder
+    model = d.data
+    if d.disable_2ndorder ||
+       any(c -> c.set isa _VectorSet, values(model.constraints))
         return [:Grad, :Jac, :JacVec]
     end
-    model = d.data
     # Array nodes are supported by the first-order evaluator.
     if (model.objective !== nothing && _has_array_nodes(model.objective)) ||
        (model.residual !== nothing && _has_array_nodes(model.residual)) ||
@@ -65,6 +66,15 @@ function MOI.initialize(
     d.user_output_buffer = zeros(T, largest_user_input_dimension)
     d.jac_storage = zeros(T, max(N, largest_user_input_dimension))
     d.constraints = _FunctionStorage{T,S,R}[]
+    d.constraint_offsets = Int[0]
+    d.is_vector_constraint = BitVector()
+    for constraint in values(d.data.constraints)
+        push!(d.is_vector_constraint, constraint.set isa _VectorSet)
+        push!(
+            d.constraint_offsets,
+            last(d.constraint_offsets) + _dimension(constraint.set),
+        )
+    end
     # Keep the cached input on the same device as the tape.
     d.last_x = S(undef, N)
     d.reverse_cache_valid = false
@@ -279,10 +289,38 @@ end
 
 function MOI.eval_constraint(d::NLPEvaluator, g, x)
     _reverse_mode(d, x)
-    for i in 1:length(d.constraints)
-        g[i] = d.constraints[i].expr.forward_storage[1]
+    for (i, con) in enumerate(d.constraints)
+        if d.is_vector_constraint[i]
+            _read_value!(view(g, _constraint_rows(d, i)), con.expr)
+        else
+            g[d.constraint_offsets[i]+1] = con.expr.forward_storage[1]
+        end
     end
     return
+end
+
+# Solver rows of the scalar or vector constraint `i`.
+function _constraint_rows(d::NLPEvaluator, i)
+    return (d.constraint_offsets[i]+1):d.constraint_offsets[i+1]
+end
+
+# Write the value of the array root of `f` into `out`.
+function _read_value!(out, f::_SubexpressionStorage)
+    if _is_object(f, 1)
+        @assert length(out) == length(f.primals[1])
+        return copyto!(out, vec(f.primals[1]))
+    end
+    return _read_residual!(out, f.forward_storage, f.sizes)
+end
+
+# Write the tangent of the array root of `f`, computed by a forward pass with
+# a direction, into `out`.
+function _read_tangent!(out, f::_SubexpressionStorage)
+    if _is_object(f, 1)
+        @assert length(out) == _length(f.sizes, 1)
+        return fill!(out, zero(eltype(out)))
+    end
+    return _read_residual!(out, f.reverse_storage, f.sizes)
 end
 
 # Forward-evaluate subexpressions and the residual at `x`.
@@ -310,12 +348,7 @@ Forward-evaluate the residual at `x` and write the values into `F`.
 """
 function eval_residual!(d::NLPEvaluator, F::AbstractVector, x::AbstractVector)
     @assert !isnothing(d.residual)
-    f = _forward_pass_residual!(d, x).expr
-    if _is_object(f, 1)
-        @assert length(F) == length(f.primals[1])
-        return copyto!(F, vec(f.primals[1]))
-    end
-    return _read_residual!(F, f.forward_storage, f.sizes)
+    return _read_value!(F, _forward_pass_residual!(d, x).expr)
 end
 
 """
@@ -362,53 +395,63 @@ function eval_residual_jprod!(
     x::AbstractVector,
     v::AbstractVector,
 )
-    f = _forward_pass_residual!(d, x, v).expr
-    if _is_object(f, 1)
-        @assert length(Jv) == _length(f.sizes, 1)
-        return fill!(Jv, zero(eltype(Jv)))
-    end
-    return _read_residual!(Jv, f.reverse_storage, f.sizes)
+    return _read_tangent!(Jv, _forward_pass_residual!(d, x, v).expr)
 end
 
 function MOI.jacobian_structure(d::NLPEvaluator)
-    J = Tuple{Int64,Int64}[]
-    for (row, constraint) in enumerate(d.constraints)
-        for col in constraint.grad_sparsity
+    J = Tuple{Int,Int}[]
+    for (i, con) in enumerate(d.constraints)
+        # Each component can depend on any variable in this expression.
+        for row in _constraint_rows(d, i), col in con.grad_sparsity
             push!(J, (row, col))
         end
     end
     return J
 end
 
-function MOI.constraint_gradient_structure(d::NLPEvaluator, i)
+function _constraint_at_row(d, row)
+    rows = Base.OneTo(last(d.constraint_offsets))
+    checkbounds(rows, row)
+    return searchsortedlast(d.constraint_offsets, row - 1)
+end
+
+function MOI.constraint_gradient_structure(d::NLPEvaluator, row)
+    i = _constraint_at_row(d, row)
     return copy(d.constraints[i].grad_sparsity)
 end
 
-function MOI.eval_constraint_gradient(d::NLPEvaluator, ∇g, x, i)
+function _write_constraint_gradient!(out, offset, d, i, row)
+    con = d.constraints[i]
+    if isempty(con.grad_sparsity)
+        return
+    elseif d.is_vector_constraint[i]
+        _reverse_eval(con.expr, row - d.constraint_offsets[i])
+    end
+    for col in con.grad_sparsity
+        d.jac_storage[col] = 0
+    end
+    _extract_reverse_pass(d.jac_storage, d, con)
+    for (k, col) in enumerate(con.grad_sparsity)
+        out[offset+k] = d.jac_storage[col]
+    end
+    return
+end
+
+function MOI.eval_constraint_gradient(d::NLPEvaluator, g, x, row)
+    i = _constraint_at_row(d, row)
     _reverse_mode(d, x)
-    for k in d.constraints[i].grad_sparsity
-        d.jac_storage[k] = 0.0
-    end
-    _extract_reverse_pass(d.jac_storage, d, d.constraints[i])
-    for (j, k) in enumerate(d.constraints[i].grad_sparsity)
-        ∇g[j] = d.jac_storage[k]
-    end
+    _write_constraint_gradient!(g, 0, d, i, row)
     return
 end
 
 function MOI.eval_constraint_jacobian(d::NLPEvaluator, J, x)
     _reverse_mode(d, x)
-    fill!(J, 0.0)
     offset = 0
-    for ex in d.constraints
-        for i in ex.grad_sparsity
-            d.jac_storage[i] = 0.0
+    for (i, con) in enumerate(d.constraints)
+        for row in _constraint_rows(d, i)
+            _write_constraint_gradient!(J, offset, d, i, row)
+            offset += length(con.grad_sparsity)
         end
-        _extract_reverse_pass(d.jac_storage, d, ex)
-        for (k, idx) in enumerate(ex.grad_sparsity)
-            J[offset+k] = d.jac_storage[idx]
-        end
-        offset += length(ex.grad_sparsity)
     end
     return
 end
@@ -416,9 +459,13 @@ end
 function MOI.eval_constraint_jacobian_product(d::NLPEvaluator, y, x, w)
     d.reverse_cache_valid = false
     _forward_subexpressions!(d, d.constraint_subexpression_order, x, w)
-    for (row, con) in enumerate(d.constraints)
+    for (i, con) in enumerate(d.constraints)
         _forward_eval(con.expr, d, x, w)
-        y[row] = con.expr.reverse_storage[1]
+        if d.is_vector_constraint[i]
+            _read_tangent!(view(y, _constraint_rows(d, i)), con.expr)
+        else
+            y[d.constraint_offsets[i]+1] = con.expr.reverse_storage[1]
+        end
     end
     return
 end
@@ -431,13 +478,23 @@ function MOI.eval_constraint_jacobian_transpose_product(
 )
     _reverse_mode(d, x)
     fill!(y, 0.0)
-    for (row, expr) in enumerate(d.constraints)
+    for (i, expr) in enumerate(d.constraints)
         for col in expr.grad_sparsity
             d.jac_storage[col] = 0.0
         end
-        _extract_reverse_pass(d.jac_storage, d, expr)
-        for col in expr.grad_sparsity
-            y[col] += d.jac_storage[col] * w[row]
+        if d.is_vector_constraint[i]
+            # `_reverse_mode` only seeds scalar constraints. Seed the array
+            # root with the multipliers of its rows.
+            _reverse_eval(expr.expr, view(w, _constraint_rows(d, i)))
+            _extract_reverse_pass(d.jac_storage, d, expr)
+            for col in expr.grad_sparsity
+                y[col] += d.jac_storage[col]
+            end
+        else
+            _extract_reverse_pass(d.jac_storage, d, expr)
+            for col in expr.grad_sparsity
+                y[col] += d.jac_storage[col] * w[d.constraint_offsets[i]+1]
+            end
         end
     end
     return
