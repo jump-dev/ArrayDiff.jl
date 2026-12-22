@@ -129,6 +129,25 @@ function test_map_indices_nested_array_objective()
     return
 end
 
+function test_inline_matrix_products()
+    model = Model()
+    @variable(model, W1[1:2, 1:2], container = ArrayDiff.ArrayOfVariables)
+    @variable(model, W2[1:1, 1:2], container = ArrayDiff.ArrayOfVariables)
+    X = [1.0 0.5 0.1; 0.3 0.8 0.2]
+    @test @expression(model, W1 * X) isa ArrayDiff.MatrixExpr
+    @objective(model, Min, sum((W2 * tanh.(W1 * X)) .^ 2))
+    attr = MOI.ObjectiveFunction{MOI.ScalarNonlinearFunction}()
+    f = MOI.get(backend(model), attr)
+    @test f.head == :sum
+    outer = only(f.args).args[1]
+    @test outer.head == :*
+    @test outer.size == (1, 3)
+    inner = only(outer.args[2].args)
+    @test inner.head == :*
+    @test inner.args[2] === X
+    return
+end
+
 function test_neural()
     n = 2
     X = rand(n, n)
