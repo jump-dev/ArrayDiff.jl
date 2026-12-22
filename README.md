@@ -4,10 +4,44 @@
 |:----------------:|
 | [![Build Status][build-img]][build-url] [![Codecov branch][codecov-img]][codecov-url] |
 
-Experimental addition of array support to `MOI.Nonlinear.ReverseAD`
+`ArrayDiff` is a generalization of `MOI.Nonlinear.ReverseAD` to a computational graph with array nodes.
+It also contains a package extension of [DifferentiationInterface.jl](https://github.com/JuliaDiff/DifferentiationInterface.jl) to allow using any AD backend supported by this interface in JuMP.
 
-> [!WARNING]
-> This code is still very much experimental. First-order is mostly working but second-order isn't implemented yet.
+## Getting help
+
+If you need help, please ask a question on the [JuMP community forum](https://jump.dev/forum).
+
+If you have a reproducible example of a bug, please [open a GitHub issue](https://github.com/jump-dev/ArrayDiff.jl/issues/new).
+
+## License
+
+ArrayDiff is licensed under the MIT License (see [LICENSE](https://github.com/jump-dev/ArrayDiff.jl/blob/main/LICENSE.md)).
+
+## Installation
+
+To use ArrayDiff, install [Julia](https://julialang.org/downloads/), then at the Julia REPL, type:
+```julia
+Pkg.add("ArrayDiff")
+```
+
+## Usage
+
+To replace the default AD backend (`MOI.Nonlinear.ReverseAD`) with `ArrayDiff.ReverseAD` with JuMP, set `ArrayDiff.Mode` as follows:
+```julia
+using JuMP, ArrayDiff
+model = Model()
+set_attribute(
+    model,
+    MOI.AutomaticDifferentiationBackend(),
+    ArrayDiff.Mode(),
+)
+```
+
+## Contributing
+
+Comments, questions, suggestions, and improvements/extensions to the code or documentation are welcomed.
+Please reach out on [Discourse](https://discourse.julialang.org/c/domain/opt), or submit an issue or contribute a PR on our [GitHub](https://github.com/jump-dev/ArrayDiff.jl).
+If contributing code, try to maintain consistent style and add docstrings or comments for clarity.
 
 ## Presentations
 
