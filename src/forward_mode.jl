@@ -76,6 +76,12 @@ function _pushforward!(
     return
 end
 
+function _pushforward!(::_FoldReduction, f, k, children)
+    return _apply_fold!(f, k, children, f.adjoints) do dy, dx, partials
+        return _reduce_adjoint!(dy, _directional_term, partials, dx)
+    end
+end
+
 function _forward_jvp!(::typeof(maximum), f, k, children)
     child = first(children)
     _maximum!(f.primals[k], f.primals[child], f.adjoints[k], f.adjoints[child])

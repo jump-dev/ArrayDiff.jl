@@ -21,9 +21,30 @@ const DEFAULT_MULTIVARIATE_OPERATORS = [
     :sum_dims,
     :transpose,
     :maximum,
+    :prod,
+    :reduce_atan,
 ]
 
 const DEFAULT_COMPARISON_OPERATORS = [:<=, :(==), :>=, :<, :>]
+
+# JuMP and quoted expressions use the same reduction node on the tape.
+function _reduction_head(op, dims = Colon())
+    if op === :+
+        return dims === Colon() ? :sum : :sum_dims
+    elseif op === :max
+        return :maximum
+    elseif op === :*
+        return :prod
+    elseif op === :atan
+        return :reduce_atan
+    end
+    return throw(
+        MOI.UnsupportedNonlinearOperator(
+            :reduce,
+            "Unsupported reduction operator `$op`.",
+        ),
+    )
+end
 
 function _validate_register_assumptions(
     f::Function,

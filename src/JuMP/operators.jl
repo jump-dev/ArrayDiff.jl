@@ -151,21 +151,37 @@ function Base.reduce(::typeof(hcat), xs::AbstractVector{<:_VecOrMatExpr})
 end
 
 function Base.sum(x::AbstractJuMPArray; dims = Colon())
-    return _reduction_expr(:sum, :sum_dims, x, dims)
+    return reduce(+, x; dims)
+end
+
+function Base.prod(x::AbstractJuMPArray; dims = Colon())
+    return reduce(*, x; dims)
 end
 
 function Base.maximum(x::AbstractJuMPArray; dims = Colon())
-    return _reduction_expr(:maximum, :maximum, x, dims)
+    return reduce(max, x; dims)
 end
 
-function _reduction_expr(op, dims_op, x, dims)
+"""
+    reduce(op, x::AbstractJuMPArray; dims = :)
+
+Reduce an array expression in one tape node. Supported operators are
+`+`, `max`, `*` and `atan`. Since binary `atan` is not associative, ArrayDiff
+folds it from left to right in column-major order within each slice.
+"""
+function Base.reduce(
+    op::Union{typeof(+),typeof(max),typeof(*),typeof(atan)},
+    x::AbstractJuMPArray;
+    dims = Colon(),
+)
     V = JuMP.variable_ref_type(x)
+    head = _reduction_head(Symbol(op), dims)
     if dims === Colon()
-        return JuMP.GenericNonlinearExpr{V}(op, Any[x])
+        return JuMP.GenericNonlinearExpr{V}(head, Any[x])
     end
     sz = length.(Base.reduced_indices(x, dims))
     dims_vec = JuMP.value_type(V)[d for d in dims]
-    return GenericArrayExpr{V,ndims(x)}(dims_op, Any[x, dims_vec], sz, false)
+    return GenericArrayExpr{V,ndims(x)}(head, Any[x, dims_vec], sz, false)
 end
 
 import LinearAlgebra

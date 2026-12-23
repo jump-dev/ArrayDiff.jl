@@ -97,6 +97,14 @@ function _lower(
     op = get(operators, (head, length(fs))) do
         if head == :sum_dims
             return (a, dims) -> sum(a; dims = Tuple(Int.(dims)))
+        elseif head == :prod && length(fs) == 2
+            return (a, dims) -> prod(a; dims = Tuple(Int.(dims)))
+        elseif head == :reduce_atan && length(fs) == 2
+            return (a, dims) -> mapslices(
+                ArrayDiff._reduce_atan,
+                a;
+                dims = Tuple(Int.(dims)),
+            )
         elseif head == :row
             return (args...) -> hcat(args...)
         elseif head in ArrayDiff.DEFAULT_MULTIVARIATE_OPERATORS &&

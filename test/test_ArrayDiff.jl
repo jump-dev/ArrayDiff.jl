@@ -1262,6 +1262,16 @@ function test_residual_with_subexpression()
     return
 end
 
+function _test_reduction_sizes(evaluator)
+    @test :Hess ∉ MOI.features_available(evaluator)
+    sizes = evaluator.backend.objective.expr.sizes
+    @test sizes.ndims == [0, 1, 0, 0, 0]
+    @test sizes.size_offset == [1, 0, 0, 0, 0]
+    @test sizes.size == [3]
+    @test sizes.storage_offset == [0, 1, 4, 5, 6, 7]
+    return
+end
+
 function test_objective_reduce_sum()
     model = ArrayDiff.Model()
     x1 = MOI.VariableIndex(1)
@@ -1270,16 +1280,12 @@ function test_objective_reduce_sum()
     ArrayDiff.set_objective(model, :(reduce(+, [$x1, $x2, $x3])))
     evaluator = ArrayDiff.Evaluator(model, ArrayDiff.Mode(), [x1, x2, x3])
     MOI.initialize(evaluator, [:Grad])
-    sizes = evaluator.backend.objective.expr.sizes
-    @test sizes.ndims == [0, 0, 0, 0, 0]
-    @test sizes.size_offset == [0, 0, 0, 0, 0]
-    @test sizes.size == []
-    @test sizes.storage_offset == [0, 1, 2, 3, 4, 5]
+    _test_reduction_sizes(evaluator)
     x1 = 1.0
     x2 = 2.0
     x3 = 3.0
     @test MOI.eval_objective(evaluator, [x1, x2, x3]) == 6.0
-    g = ones(3)
+    g = zeros(3)
     MOI.eval_objective_gradient(evaluator, g, [x1, x2, x3])
     @test g == [1.0, 1.0, 1.0]
     return
@@ -1293,18 +1299,18 @@ function test_objective_reduce_prod()
     ArrayDiff.set_objective(model, :(reduce(*, [$x1, $x2, $x3])))
     evaluator = ArrayDiff.Evaluator(model, ArrayDiff.Mode(), [x1, x2, x3])
     MOI.initialize(evaluator, [:Grad])
-    sizes = evaluator.backend.objective.expr.sizes
-    @test sizes.ndims == [0, 0, 0, 0, 0]
-    @test sizes.size_offset == [0, 0, 0, 0, 0]
-    @test sizes.size == []
-    @test sizes.storage_offset == [0, 1, 2, 3, 4, 5]
+    _test_reduction_sizes(evaluator)
     x1 = 1.0
     x2 = 2.0
     x3 = 3.0
     @test MOI.eval_objective(evaluator, [x1, x2, x3]) == 6.0
-    g = ones(3)
+    g = zeros(3)
     MOI.eval_objective_gradient(evaluator, g, [x1, x2, x3])
     @test g == [6.0 / x1, 6.0 / x2, 6.0 / x3]
+    MOI.eval_objective_gradient(evaluator, g, [x1, 0.0, x3])
+    @test g == [0.0, x1 * x3, 0.0]
+    MOI.eval_objective_gradient(evaluator, g, [0.0, x2, 0.0])
+    @test iszero(g)
     return
 end
 
@@ -1316,22 +1322,59 @@ function test_objective_reduce_atan()
     ArrayDiff.set_objective(model, :(reduce(atan, [$x1, $x2, $x3])))
     evaluator = ArrayDiff.Evaluator(model, ArrayDiff.Mode(), [x1, x2, x3])
     MOI.initialize(evaluator, [:Grad])
-    sizes = evaluator.backend.objective.expr.sizes
-    @test sizes.ndims == [0, 0, 0, 0, 0]
-    @test sizes.size_offset == [0, 0, 0, 0, 0]
-    @test sizes.size == []
-    @test sizes.storage_offset == [0, 1, 2, 3, 4, 5]
+    _test_reduction_sizes(evaluator)
     x1 = 1.0
     x2 = 2.0
     x3 = 3.0
     @test MOI.eval_objective(evaluator, [x1, x2, x3]) == atan(atan(x1, x2), x3)
-    g = ones(3)
+    g = zeros(3)
     MOI.eval_objective_gradient(evaluator, g, [x1, x2, x3])
     @test g ≈ [
         x2 * x3 / ((x1^2 + x2^2) * (x3^2 + atan(x1, x2)^2)),
         -x1 * x3 / ((x1^2 + x2^2) * (x3^2 + atan(x1, x2)^2)),
         -atan(x1, x2) / (x3^2 + atan(x1, x2)^2),
     ]
+    return
+end
+
+function test_parse_reduce()
+    model = ArrayDiff.Model()
+    a, b, c = MOI.VariableIndex.(1:3)
+    for (op, head) in
+        ((:+, :sum), (:max, :maximum), (:*, :prod), (:atan, :reduce_atan))
+        ArrayDiff.set_objective(model, :(reduce($op, [$a, $b, $c])))
+        @test model.objective ==
+              ArrayDiff.parse_expression(model, :($head([$a, $b, $c])))
+    end
+    @test_throws MOI.UnsupportedNonlinearOperator ArrayDiff.parse_expression(
+        model,
+        :(reduce(-, [$a, $b, $c])),
+    )
+    return
+end
+
+function test_reduce_empty_singleton_and_constant()
+    model = ArrayDiff.Model()
+    x = MOI.VariableIndex(1)
+    for (expr, expected, deriv) in (
+        (:(reduce(*, [])), 1.0, 0.0),
+        (:(reduce(atan, [$x])), 2.0, 1.0),
+        (:(reduce(max, [1.0, $x, 0.0])), 2.0, 1.0),
+        (:(reduce(atan, $([1.0, 2.0]))), atan(1.0, 2.0), 0.0),
+    )
+        ArrayDiff.set_residual!(model, expr)
+        ev = ArrayDiff.Evaluator(model, ArrayDiff.Mode(), [x])
+        MOI.initialize(ev, [:JacVec])
+        @test ArrayDiff.eval_residual!(ev, zeros(1), [2.0]) == [expected]
+        @test ArrayDiff.eval_residual_jprod!(ev, ones(1), [2.0], [1.0]) ==
+              [deriv]
+        @test ArrayDiff.eval_residual_jtprod!(ev, ones(1), [2.0], [1.0]) ==
+              [deriv]
+    end
+    ArrayDiff.set_objective(model, :(reduce(atan, [])))
+    ev = ArrayDiff.Evaluator(model, ArrayDiff.Mode(), [x])
+    MOI.initialize(ev, [:Grad])
+    @test_throws ArgumentError MOI.eval_objective(ev, [2.0])
     return
 end
 

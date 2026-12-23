@@ -89,6 +89,39 @@ _square(X::AbstractMatrix) = X .^ 2
     end
 end
 
+@testset "Product and ordered atan reductions" begin
+    src = Model()
+    @variable(src, X[1:3, 1:2], container = ArrayDiff.ArrayOfVariables)
+    for op in (*, atan), ad in (DI.AutoForwardDiff(), DI.AutoReverseDiff())
+        mode = ArrayDiff.DifferentiationBackend(ad)
+        m = MOI.Nonlinear.model(mode)
+        vars = MOI.add_variables(m, 6)
+        obj = moi_function(reduce(op, X))
+        MOI.set(m, MOI.ObjectiveFunction{typeof(obj)}(), obj)
+        MOI.set(m, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        MOI.add_constraint(
+            m,
+            moi_function(reduce(op, X; dims = 1)),
+            MOI.Zeros(2),
+        )
+        e = MOI.Nonlinear.Evaluator(m, mode, vars)
+        MOI.initialize(e, [:Grad, :JacVec])
+        x = [1.0, 2.0, -1.0, 3.0, 2.0, 4.0]
+        g = zero(x)
+        f(z) = foldl(op, z)
+        @test MOI.eval_objective(e, x) ≈ f(x)
+        MOI.eval_objective_gradient(e, g, x)
+        @test g ≈ ForwardDiff.gradient(f, x)
+        r(z) = [f(z[1:3]), f(z[4:6])]
+        y = zeros(2)
+        MOI.eval_constraint(e, y, x)
+        @test y ≈ r(x)
+        v = collect(1.0:6.0)
+        MOI.eval_constraint_jacobian_product(e, y, x, v)
+        @test y ≈ ForwardDiff.jacobian(r, x) * v
+    end
+end
+
 @testset "A full matrix block preserves its native storage" begin
     mode = ArrayDiff.DifferentiationBackend(DI.AutoForwardDiff())
     m = MOI.Nonlinear.model(mode)

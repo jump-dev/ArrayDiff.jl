@@ -282,7 +282,15 @@ end
 # (tuple or `AbstractVector`), so the same definition serves both the
 # JuMP-side (tuples from `size()`) and the tape-side (views into `Sizes`).
 
+# Keep the order of the binary atan calls explicit for all AD backends.
+function _reduce_atan(x)
+    return foldl(atan, x)
+end
+
+const _FoldReduction = Union{typeof(prod),typeof(_reduce_atan)}
+
 # Pure scalar reductions
+infer_sizes(::_FoldReduction, shape) = ()
 infer_sizes(::typeof(sum), shapes...) = ()
 infer_sizes(::typeof(maximum), shape) = ()
 infer_sizes(::typeof(LinearAlgebra.norm), shapes...) = ()
@@ -404,6 +412,9 @@ function _default_op_function(sym::Symbol)
     if sym === :sum_dims
         return _sum_dims_op
     end
+    if sym === :reduce_atan
+        return _reduce_atan
+    end
     if sym === :row
         return _row_op
     end
@@ -507,7 +518,8 @@ function _infer_sizes(
         if op === nothing
             continue
         end
-        if op === _sum_dims_op || (op === maximum && N == 2)
+        if op === _sum_dims_op ||
+           (N == 2 && (op === maximum || op isa _FoldReduction))
             out_sz = _reduction_dims_shape(
                 sizes,
                 nodes,

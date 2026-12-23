@@ -13,6 +13,11 @@ function _has_array_nodes(expr::Expression)
         return true
     end
     return any(expr.nodes) do node
+        # A quoted vector literal can feed a reduction without a variable block.
+        if node.type == NODE_CALL_MULTIVARIATE
+            op = get(DEFAULT_MULTIVARIATE_OPERATORS, node.index, nothing)
+            return op in (:sum, :sum_dims, :maximum, :prod, :reduce_atan)
+        end
         return node.type in (
             NODE_CALL_UNIVARIATE_BROADCASTED,
             NODE_CALL_MULTIVARIATE_BROADCASTED,

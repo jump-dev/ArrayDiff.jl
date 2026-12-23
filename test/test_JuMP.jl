@@ -559,6 +559,71 @@ function test_size_vec_vect()
     return
 end
 
+function test_reduce()
+    model = Model()
+    @variable(model, x[1:3], container = ArrayDiff.ArrayOfVariables)
+    squares = (x .- [1.0, 2.0, 3.0]) .^ 2
+    point = [3.0, -1.0, 4.0]
+    for (op, f, value, gradient) in (
+        (+, sum, 14.0, [4.0, -6.0, 2.0]),
+        (*, prod, 36.0, [36.0, -24.0, 72.0]),
+        (max, maximum, 9.0, [0.0, -6.0, 0.0]),
+    )
+        expr = @objective(model, Min, reduce(op, squares))
+        @test expr.head == f(squares).head
+        @test only(expr.args) === squares
+        _, val, g, _ = _eval(model, expr, point; x_grad = point)
+        @test val == value
+        @test g == gradient
+        by_dim = reduce(op, x; dims = 1)
+        @test by_dim.head == f(x; dims = 1).head
+        @test size(by_dim) == (1,)
+    end
+    return
+end
+
+function test_reduce_atan()
+    model = Model()
+    @variable(model, x[1:3], container = ArrayDiff.ArrayOfVariables)
+    expr = @objective(model, Min, reduce(atan, sin.(x)))
+    point = [0.3, -0.5, 1.0]
+    f(z) = foldl(atan, sin.(z))
+    _, val, g, _ = _eval(model, expr, point; x_grad = point)
+    @test val ≈ f(point)
+    @test g ≈ ForwardDiff.gradient(f, point)
+    return
+end
+
+function test_reduce_jacobian_products()
+    model = Model()
+    @variable(model, X[1:3, 1:2], container = ArrayDiff.ArrayOfVariables)
+    x = [2.0, 0.0, 1.0, 4.0, 3.0, -2.0]
+    v = collect(1.0:6.0)
+    for op in (*, atan), dims in (:, 1, 2, (1, 2), ())
+        expr = reduce(op, X; dims)
+        ad = ArrayDiff.Model()
+        ArrayDiff.set_residual!(ad, moi_function(expr))
+        ev = ArrayDiff.Evaluator(
+            ad,
+            ArrayDiff.Mode(),
+            index.(all_variables(model)),
+        )
+        MOI.initialize(ev, [:JacVec])
+        function reference(z)
+            if dims === Colon()
+                return [foldl(op, z)]
+            end
+            return vec(mapslices(a -> foldl(op, a), reshape(z, 3, 2); dims))
+        end
+        J = ForwardDiff.jacobian(reference, x)
+        w = collect(1.0:size(J, 1))
+        @test ArrayDiff.eval_residual!(ev, zero(w), x) ≈ reference(x)
+        @test ArrayDiff.eval_residual_jprod!(ev, zero(w), x, v) ≈ J * v
+        @test ArrayDiff.eval_residual_jtprod!(ev, zero(x), x, w) ≈ J' * w
+    end
+    return
+end
+
 # The gradient of ‖sum(W; dims=d)‖ broadcasts the normalized slice sums
 # back over the reduced axis.
 function test_sum_dims_along_rows()

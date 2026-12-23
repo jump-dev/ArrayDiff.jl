@@ -283,15 +283,20 @@ function _forward!(::typeof(ifelse), f, k, children::AbstractVector)
     return
 end
 
+function _atan_partials(y, x)
+    base = y^2 + x^2
+    return x / base, -y / base
+end
+
 function _forward!(::typeof(atan), f, k, children::AbstractVector)
     @assert length(children) == 2
     lhs, rhs = children
     y = @s f.forward_storage[lhs]
     x = @s f.forward_storage[rhs]
-    base = y^2 + x^2
+    dy, dx = _atan_partials(y, x)
     @s f.forward_storage[k] = atan(y, x)
-    @s f.partials_storage[lhs] = x / base
-    @s f.partials_storage[rhs] = -y / base
+    @s f.partials_storage[lhs] = dy
+    @s f.partials_storage[rhs] = dx
     return
 end
 
@@ -573,16 +578,98 @@ function _reverse!(::typeof(_sum_dims_op), f, k, children::AbstractVector)
     return
 end
 
-# Visit the first maximizer of each slice, including ties, in array order.
-function _foreach_argmax(visit::F, reduced, x::AbstractArray{T,N}) where {F,T,N}
+# Each output element corresponds to one slice of the input.
+function _foreach_slice(visit::F, reduced, x::AbstractArray{T,N}) where {F,T,N}
     for i in CartesianIndices(reduced)
         ranges = ntuple(Val(N)) do d
             return size(reduced, d) == 1 ? axes(x, d) : (i[d]:i[d])
         end
-        j = argmax(k -> x[k], CartesianIndices(ranges))
-        visit(i, j)
+        visit(i, CartesianIndices(ranges))
     end
     return
+end
+
+# Visit the first maximizer of each slice, including ties, in array order.
+function _foreach_argmax(visit::F, reduced, x) where {F}
+    _foreach_slice(reduced, x) do i, indices
+        return visit(i, argmax(k -> x[k], indices))
+    end
+    return
+end
+
+# Specialize on the operand views before reshaping the partials. Passing the
+# whole tape through this dispatch would box it on every evaluation.
+function _with_partials!(apply::F, y, x, storage, offsets, child) where {F}
+    partials = view(storage, (offsets[child]+1):offsets[child+1])
+    return apply(y, x, reshape(partials, size(x)))
+end
+
+function _apply_fold!(apply::F, f, k, children, views) where {F}
+    child = first(children)
+    if _is_object(f, child)
+        if views === f.primals
+            apply(views[k], views[child], nothing)
+        end
+        return
+    end
+    return _with_partials!(
+        apply,
+        views[k],
+        views[child],
+        f.partials_storage,
+        f.sizes.storage_offset,
+        child,
+    )
+end
+
+function _forward!(op::_FoldReduction, f, k, children::AbstractVector)
+    binary = op === prod ? (*) : atan
+    return _apply_fold!(f, k, children, f.primals) do y, x, partials
+        return _fold!(binary, y, x, partials)
+    end
+end
+
+# Store the value before each binary call, then replace these prefixes with
+# the slice gradient in reverse order. Products never divide by a factor.
+function _fold!(op::F, y, x, partials) where {F}
+    _foreach_slice(y, x) do i, indices
+        if isempty(indices)
+            if op === atan
+                throw(ArgumentError("cannot reduce atan over an empty slice"))
+            end
+            y[i] = one(eltype(y))
+            return
+        end
+        a = x[first(indices)]
+        for n in 2:length(indices)
+            j = indices[n]
+            if partials !== nothing
+                partials[j] = a
+            end
+            a = op(a, x[j])
+        end
+        y[i] = a
+        if partials !== nothing
+            g = one(a)
+            for n in length(indices):-1:2
+                j = indices[n]
+                a, b = partials[j], x[j]
+                da, db = op === (*) ? (b, a) : _atan_partials(a, b)
+                partials[j] = g * db
+                g *= da
+            end
+            partials[first(indices)] = g
+        end
+        return
+    end
+    return
+end
+
+function _reverse!(::_FoldReduction, f, k, children::AbstractVector)
+    return _apply_fold!(f, k, children, f.adjoints) do dy, dx, partials
+        dx .= _directional_term.(partials, dy)
+        return
+    end
 end
 
 function _maximum!(y, x, dy = nothing, dx = nothing)
