@@ -38,10 +38,16 @@ function Base.:(*)(A::AbstractJuMPMatrix, b::AbstractJuMPVector{T}) where {T}
     return _matvec(JuMP.variable_ref_type(A), A, b)
 end
 
-# The JuMP macros rewrite `A * x` into MutableArithmetics calls whose generic
-# matrix-vector product would silently scalarize the (indexable)
-# `ArrayOfVariables` into a `Vector{AffExpr}`, defeating the vectorization.
-# Route it back to the whole-array product.
+# JuMP macros rewrite products as MutableArithmetics calls. Keep the
+# whole-array product instead of multiplying the entries individually.
+function MA.operate(
+    ::typeof(*),
+    A::AbstractJuMPMatrix{<:JuMP.AbstractJuMPScalar},
+    B::AbstractMatrix,
+)
+    return A * B
+end
+
 function MA.operate(
     ::typeof(*),
     A::AbstractMatrix{<:Real},
