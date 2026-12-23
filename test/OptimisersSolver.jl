@@ -6,7 +6,7 @@ import Optimisers
 # An NLPModels solver that runs an `Optimisers.AbstractRule` (e.g. `Adam`) on
 # the variable vector of an unconstrained `AbstractNLPModel` using `obj` and
 # `grad!`. Designed to be plugged into `NLPModelsJuMP.Optimizer` via
-# `set_attribute(model, "solver", OptimisersSolver)`.
+# `set_attribute(model, "solver", optimisers)`.
 mutable struct OptimisersSolver{R<:Optimisers.AbstractRule,V<:AbstractVector} <:
                SolverCore.AbstractOptimizationSolver
     rule::R
@@ -71,4 +71,8 @@ function SolverCore.solve!(
     SolverCore.set_objective!(stats, NLPModels.obj(nlp, solver.x))
     SolverCore.set_time!(stats, time() - start)
     return stats
+end
+
+function optimisers(nlp; kwargs...)
+    return SolverCore.solve!(OptimisersSolver(nlp), nlp; kwargs...)
 end
